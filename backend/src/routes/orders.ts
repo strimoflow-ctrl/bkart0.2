@@ -20,7 +20,10 @@ import {
   requireAdminKey,
   requireFirebaseAuth,
 } from "../middleware/auth";
-import { orderActionRateLimit } from "../middleware/security";
+import {
+  orderActionRateLimit,
+  paymentVerifyRateLimit,
+} from "../middleware/security";
 import {
   getAffiliateByCode,
   DEFAULT_AFFILIATE_RATE,
@@ -400,7 +403,7 @@ router.post("/create-razorpay-order", orderActionRateLimit, requireFirebaseAuth,
 
 router.post(
   "/verify-payment",
-  orderActionRateLimit,
+  paymentVerifyRateLimit,
   requireFirebaseAuth,
   async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -486,16 +489,34 @@ router.post(
 });
 
 // Server-to-Server IPN Webhook for LPAY Payin Callbacks (must reply HTTP 200 "SUCCESS")
-router.post("/lpay-webhook", async (req: Request, res: Response) => {
+async function handleLpayWebhook(req: Request, res: Response): Promise<void> {
   try {
     const storeMeta = getStoreMeta();
-    const payload = (req.body ?? {}) as Record<string, unknown>;
+    const rawBody =
+      req.body && typeof req.body === "object" && Object.keys(req.body).length > 0
+        ? (req.body as Record<string, unknown>)
+        : ((req.query ?? {}) as Record<string, unknown>);
+    const payload =
+      rawBody.data && typeof rawBody.data === "object" && !Array.isArray(rawBody.data)
+        ? (rawBody.data as Record<string, unknown>)
+        : rawBody;
+
     const platformOrderNo = String(
       payload.platform_order_no ?? payload.order_id ?? ""
     ).trim();
     const merchantOrderNo = String(
       payload.merchant_order_no ?? payload.order_no ?? ""
     ).trim();
+
+    console.log("[LPAY Webhook] Received:", {
+      method: req.method,
+      platformOrderNo,
+      merchantOrderNo,
+      code: payload.code,
+      status: payload.status,
+      amount: payload.amount,
+      utr: payload.utr,
+    });
 
     if (!platformOrderNo && !merchantOrderNo) {
       res.status(400).type("text/plain").send("MISSING_ORDER");
@@ -525,19 +546,25 @@ router.post("/lpay-webhook", async (req: Request, res: Response) => {
       return;
     }
 
+    const codeProvided = payload.code !== undefined && payload.code !== null && String(payload.code) !== "";
     const codeNum = Number(payload.code ?? 0);
     const statusLower = String(payload.status ?? "").trim().toLowerCase();
-    const isPaid =
-      (codeNum === 1 || codeNum === 200) &&
-      (statusLower === "success" ||
-        statusLower === "paid" ||
-        statusLower === "completed");
+    const statusPaid =
+      statusLower === "success" ||
+      statusLower === "paid" ||
+      statusLower === "completed" ||
+      statusLower === "settled" ||
+      statusLower === "1";
     const isFailed =
       statusLower === "failed" ||
       statusLower === "failure" ||
       statusLower === "rejected" ||
       statusLower === "cancelled" ||
       statusLower === "expired";
+    const isPaid =
+      !isFailed &&
+      ((statusPaid && (!codeProvided || codeNum === 1 || codeNum === 200 || codeNum === 0)) ||
+        (!statusLower && (codeNum === 1 || codeNum === 200)));
 
     if (isPaid) {
       if (order.status === "PAID") {
@@ -616,10 +643,13 @@ router.post("/lpay-webhook", async (req: Request, res: Response) => {
 
     res.status(200).type("text/plain").send("SUCCESS");
   } catch (error) {
-    console.error("[Orders POST /lpay-webhook]", error);
+    console.error("[Orders /lpay-webhook]", error);
     res.status(500).type("text/plain").send("ERROR");
   }
-});
+}
+
+router.post("/lpay-webhook", handleLpayWebhook);
+router.get("/lpay-webhook", handleLpayWebhook);
 
 router.patch(
   "/:id/delivery-status",

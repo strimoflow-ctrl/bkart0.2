@@ -68,6 +68,7 @@ app.use((req, res, next) => {
     standardJsonParser(req, res, next);
   }
 });
+app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 
 app.use(
   "/uploads",

@@ -157,6 +157,13 @@ export const orderActionRateLimit = createRateLimiter({
   message: "Too many checkout/payment attempts. Please wait a moment.",
 });
 
+export const paymentVerifyRateLimit = createRateLimiter({
+  name: "payment_verify",
+  windowMs: 5 * 60_000,
+  max: 140,
+  message: "Too many payment status checks. Please wait a few seconds.",
+});
+
 export const mediaUploadRateLimit = createRateLimiter({
   name: "media_upload",
   windowMs: 15 * 60_000,
