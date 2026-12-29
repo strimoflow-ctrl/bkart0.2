@@ -151,3 +151,132 @@ export async function createLpayPayinOrder(input: {
     amount: Number(json.payable_amount ?? json.amount ?? roundedAmount),
   };
 }
+
+export interface LpayOrderStatusResult {
+  found: boolean;
+  isPaid: boolean;
+  isFailed: boolean;
+  isProcessing: boolean;
+  status: string;
+  amount: number;
+  utr: string | null;
+  settledAt: string | null;
+}
+
+const LPAY_POLL_CACHE_TTL_MS = 4_000;
+const lpayPollCache = new Map<
+  string,
+  { data: LpayOrderStatusResult; expiresAt: number }
+>();
+
+function resolveLpayCheckoutOrigin(cashierUrl?: string | null): string {
+  const configured = process.env.LPAY_CHECKOUT_ORIGIN?.trim();
+  if (configured) return configured.replace(/\/+$/, "");
+  if (cashierUrl) {
+    try {
+      return new URL(cashierUrl).origin;
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  return "https://checkout.lpay.cam";
+}
+
+export async function queryLpayOrderStatus(
+  platformOrderId: string,
+  options?: { cashierUrl?: string | null; bypassCache?: boolean }
+): Promise<LpayOrderStatusResult> {
+  const cleanId = String(platformOrderId || "").trim();
+  if (!cleanId) {
+    return {
+      found: false,
+      isPaid: false,
+      isFailed: false,
+      isProcessing: false,
+      status: "missing",
+      amount: 0,
+      utr: null,
+      settledAt: null,
+    };
+  }
+
+  const now = Date.now();
+  const cached = lpayPollCache.get(cleanId);
+  if (!options?.bypassCache && cached && cached.expiresAt > now) {
+    return cached.data;
+  }
+
+  const origin = resolveLpayCheckoutOrigin(options?.cashierUrl);
+  const url = `${origin}/api/v1/order/${encodeURIComponent(cleanId)}?poll=true`;
+  const res = await fetch(url, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(LPAY_TIMEOUT_MS),
+  });
+
+  if (!res.ok) {
+    throw new Error(`LPAY poll failed (HTTP ${res.status}) for ${cleanId}`);
+  }
+
+  const json = (await res.json().catch(() => ({}))) as {
+    status?: string;
+    order_status?: string;
+    amount?: number | string;
+    payable_amount?: number | string;
+    utr?: string | null;
+    settled_at?: string | null;
+    order?: {
+      status?: string;
+      order_status?: string;
+      amount?: number | string;
+      payable_amount?: number | string;
+      utr?: string | null;
+      settled_at?: string | null;
+    };
+  };
+
+  const ord = json.order || json;
+  const rawStatus = String(
+    ord.order_status ?? ord.status ?? json.order_status ?? ""
+  )
+    .trim()
+    .toLowerCase();
+  const settledAt =
+    typeof ord.settled_at === "string" && ord.settled_at.trim()
+      ? ord.settled_at.trim()
+      : null;
+  const utrRaw = ord.utr ?? json.utr;
+  const utr =
+    typeof utrRaw === "string" && utrRaw.trim() ? utrRaw.trim() : null;
+  const amount = Number(ord.payable_amount ?? ord.amount ?? 0);
+
+  const isFailed = [
+    "failed",
+    "failure",
+    "rejected",
+    "cancelled",
+    "canceled",
+  ].includes(rawStatus);
+  const isPaid =
+    !isFailed &&
+    (["paid", "success", "completed", "settled", "1"].includes(rawStatus) ||
+      Boolean(settledAt));
+  const isProcessing = !isPaid && !isFailed && rawStatus === "processing";
+
+  const result: LpayOrderStatusResult = {
+    found: Boolean(rawStatus || ord.amount || json.status === "success"),
+    isPaid,
+    isFailed,
+    isProcessing,
+    status: rawStatus || "pending",
+    amount: Number.isFinite(amount) ? amount : 0,
+    utr,
+    settledAt,
+  };
+
+  lpayPollCache.set(cleanId, {
+    data: result,
+    expiresAt: Date.now() + LPAY_POLL_CACHE_TTL_MS,
+  });
+  return result;
+}

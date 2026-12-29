@@ -6,6 +6,7 @@ export type AdminEventKind =
   | "USER_LOGIN"
   | "PAYMENT_INIT"
   | "PAYMENT_PAID"
+  | "PAYMENT_FAILED"
   | "PAYMENT_WEBHOOK"
   | "ORDER_TRACKING"
   | "ORDER_AUTO"
@@ -15,6 +16,7 @@ export type AdminEventKind =
 export interface AdminLiveEvent {
   id: string;
   kind: AdminEventKind;
+  status?: "SUCCESS" | "PROCESSING" | "FAILED";
   title: string;
   detail: string;
   amount?: number;

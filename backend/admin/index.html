@@ -288,14 +288,64 @@
     }
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(198px, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 13px;
       margin-bottom: 16px;
+    }
+    @media (max-width: 1120px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 620px) {
+      .kpi-grid { grid-template-columns: 1fr; }
     }
     .grid-4 {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
       gap: 12px;
+    }
+    .range-pills {
+      display: inline-flex;
+      background: #f1f5f9;
+      padding: 3px;
+      border-radius: 9px;
+      border: 1px solid #e2e8f0;
+      gap: 2px;
+    }
+    .range-pill {
+      border: none;
+      background: transparent;
+      color: #475569;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 4px 9px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+    .range-pill.active {
+      background: #0f172a;
+      color: #ffde00;
+    }
+    .feed-filter-bar {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+      margin-bottom: 8px;
+    }
+    .feed-pill {
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+      color: #475569;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .feed-pill.active {
+      background: #0f172a;
+      color: #ffde00;
+      border-color: #0f172a;
     }
     .kpi-card {
       background: var(--card);
@@ -988,15 +1038,27 @@
 
           <div class="dash-2col">
             <div class="card">
-              <div class="between">
+              <div class="between" style="gap:8px;align-items:flex-start;">
                 <div>
-                  <h3 style="font-size: 15px;">14-Day Pay-in &amp; Visitor Trend</h3>
-                  <p class="muted">Verified UPI Pay-ins (bars) aur Unique Visitors (amber line) — 0 Firebase pings</p>
+                  <h3 id="dashTrendTitle" style="font-size: 15px;">30-Day Pay-in &amp; Visitor Trend</h3>
+                  <p class="muted">Real verified UPI pay-ins (bars) aur unique visitors (amber line)</p>
                 </div>
-                <div class="row" style="font-size: 11px;">
-                  <span class="badge b-green">■ Pay-in (Rs.)</span>
-                  <span class="badge b-yellow">● Visitors</span>
+                <div class="row" style="gap:6px;align-items:center;">
+                  <div class="range-pills" id="dashRangePills">
+                    <button type="button" class="range-pill" data-days="7" onclick="setChartRange('dash', 7)">7D</button>
+                    <button type="button" class="range-pill" data-days="14" onclick="setChartRange('dash', 14)">14D</button>
+                    <button type="button" class="range-pill active" data-days="30" onclick="setChartRange('dash', 30)">30D</button>
+                    <button type="button" class="range-pill" data-days="90" onclick="setChartRange('dash', 90)">90D</button>
+                    <button type="button" class="range-pill" data-days="custom" onclick="setChartRange('dash', 'custom')">Custom</button>
+                  </div>
                 </div>
+              </div>
+              <div id="dashCustomDateBar" class="row hidden" style="margin-top:8px;background:#f8fafc;padding:7px 10px;border-radius:9px;border:1px solid #e2e8f0;">
+                <span class="muted" style="font-size:11px;font-weight:700;">From:</span>
+                <input id="dashDateFrom" type="date" onchange="render14DayChart()" style="width:auto;padding:4px 8px;font-size:11.5px;" />
+                <span class="muted" style="font-size:11px;font-weight:700;">To:</span>
+                <input id="dashDateTo" type="date" onchange="render14DayChart()" style="width:auto;padding:4px 8px;font-size:11.5px;" />
+                <span class="muted" style="font-size:11px;">(Last 90 days max)</span>
               </div>
               <div id="chart14Summary" class="chart-summary-strip"></div>
               <div id="chart14DayBox" class="chart-box"></div>
@@ -1006,9 +1068,15 @@
               <div class="between">
                 <div>
                   <h3 style="font-size: 15px;">Live Store Activity Feed</h3>
-                  <p class="muted">Direct Server → Admin stream (Visitors, Logins, Checkouts, LPAY)</p>
+                  <p class="muted">Real-time auto-verified LPAY states (Success, Processing, Failed) &amp; traffic</p>
                 </div>
                 <span class="badge b-green" id="liveFeedBadge">LIVE</span>
+              </div>
+              <div class="feed-filter-bar" id="liveFeedFilterPills">
+                <button type="button" class="feed-pill active" data-ff="ALL" onclick="setFeedFilter('ALL')">All</button>
+                <button type="button" class="feed-pill" data-ff="PAID" onclick="setFeedFilter('PAID')">Paid ✓</button>
+                <button type="button" class="feed-pill" data-ff="PROCESSING" onclick="setFeedFilter('PROCESSING')">Processing ⏳</button>
+                <button type="button" class="feed-pill" data-ff="FAILED" onclick="setFeedFilter('FAILED')">Failed ✕</button>
               </div>
               <div id="liveEventsFeed" class="feed-list"></div>
             </div>
@@ -1671,8 +1739,8 @@
 
     const TAB_META = {
       dashboard: ["Dashboard Overview", "Live LPAY revenue, active visitors & real-time events (Server RAM → Admin)"],
-      analytics: ["Live Users & Traffic Graphs", "Hourly & 14-day analytics, active routes & Firebase bandwidth saver"],
-      payments: ["Payments & LPAY Transactions", "Paid, Pending, Approve/Reject aur UTR verification control desk"],
+      analytics: ["Live Users & Traffic Graphs", "Hourly & 90-day analytics, active routes & Firebase bandwidth saver"],
+      payments: ["Payments & LPAY Transactions", "Auto-verified LPAY payments, live UTR reconciliation & transaction history"],
       orders: ["Orders & Auto-Delivery", "Verified paid fulfillment orders & automatic stage progression"],
       products: ["Products & Weekly Sale", "1-Click Weekly Sale, display numbers & Telegram channel posts"],
       "bulk-import": ["Bulk Flipkart Importer", "Unlimited links • Batch loader • Real price minus % • Variants, Reviews & Sale"],
@@ -1709,6 +1777,9 @@
       userFilter: "ALL",
       productSaleFilter: "ALL",
       productPage: 1,
+      dashRangeDays: 30,
+      anRangeDays: 30,
+      feedFilter: "ALL",
       selectedProductIds: {},
       openDrawers: {},
     };
@@ -2027,33 +2098,89 @@
       ttEl.classList.add("hidden");
     }
 
+    function setFeedFilter(f) {
+      state.feedFilter = f;
+      document.querySelectorAll("#liveFeedFilterPills .feed-pill").forEach((b) => {
+        b.classList.toggle("active", b.dataset.ff === f);
+      });
+      renderLiveEventsFeed();
+    }
+
+    function setChartRange(target, val) {
+      if (target === "dash") {
+        state.dashRangeDays = val;
+        document.querySelectorAll("#dashRangePills .range-pill").forEach((b) => {
+          b.classList.toggle("active", String(b.dataset.days) === String(val));
+        });
+        const customBar = document.getElementById("dashCustomDateBar");
+        if (customBar) customBar.classList.toggle("hidden", val !== "custom");
+        if (val === "custom") {
+          const all = state.analytics?.dailySeries || [];
+          const fEl = document.getElementById("dashDateFrom");
+          const tEl = document.getElementById("dashDateTo");
+          if (fEl && tEl && all.length && (!fEl.value || !tEl.value)) {
+            tEl.value = all[all.length - 1].date;
+            fEl.value = all[Math.max(0, all.length - 30)].date;
+          }
+        }
+        render14DayChart();
+      } else {
+        state.anRangeDays = Number(val) || 30;
+        renderVisitors14Chart();
+      }
+    }
+
+    function sliceSeriesByDashRange() {
+      const full = state.analytics?.dailySeries || [];
+      if (!full.length) return [];
+      if (state.dashRangeDays === "custom") {
+        const from = document.getElementById("dashDateFrom")?.value || "";
+        const to = document.getElementById("dashDateTo")?.value || "";
+        if (from && to && from <= to) {
+          const filtered = full.filter((d) => d.date >= from && d.date <= to);
+          return filtered.length ? filtered : full.slice(-30);
+        }
+        return full.slice(-30);
+      }
+      const n = Math.max(2, Number(state.dashRangeDays) || 30);
+      return full.slice(-n);
+    }
+
     function render14DayChart() {
       const box = document.getElementById("chart14DayBox");
       const sumBox = document.getElementById("chart14Summary");
-      const series = state.analytics?.dailySeries || [];
+      const titleEl = document.getElementById("dashTrendTitle");
+      const series = sliceSeriesByDashRange();
+      const rangeLabel = state.dashRangeDays === "custom" ? "Custom Range" : `${series.length}-Day`;
+      if (titleEl) {
+        titleEl.textContent = `${rangeLabel} Pay-in & Visitor Trend`;
+      }
       if (sumBox) {
-        const rev14 = series.reduce((s, d) => s + (d.revenue || 0), 0);
-        const ord14 = series.reduce((s, d) => s + (d.paidOrders || 0), 0);
-        const vis14 = series.reduce((s, d) => s + (d.visitors || 0), 0);
+        const rev = series.reduce((s, d) => s + (d.revenue || 0), 0);
+        const ord = series.reduce((s, d) => s + (d.paidOrders || 0), 0);
+        const att = series.reduce((s, d) => s + (d.attempts || 0), 0);
+        const vis = series.reduce((s, d) => s + (d.visitors || 0), 0);
         const peak = series.reduce((best, d) => ((d.revenue || 0) >= (best?.revenue || 0) ? d : best), series[0]);
+        const conv = att > 0 ? Math.round((ord / att) * 100) : 0;
         sumBox.innerHTML = `
-          <span><strong>14D Pay-in:</strong> <span style="color:#059669;font-weight:800;">${fmtInr(rev14)}</span></span>
-          <span><strong>14D Paid Orders:</strong> <span style="font-weight:800;">${ord14}</span></span>
-          <span><strong>14D Visitors:</strong> <span style="color:#b45309;font-weight:800;">${vis14.toLocaleString("en-IN")}</span></span>
+          <span><strong>${esc(rangeLabel)} Pay-in:</strong> <span style="color:#059669;font-weight:900;">${fmtInr(rev)}</span></span>
+          <span><strong>Paid Orders:</strong> <span style="font-weight:800;">${ord} / ${att} (${conv}%)</span></span>
+          <span><strong>Visitors:</strong> <span style="color:#b45309;font-weight:800;">${vis.toLocaleString("en-IN")}</span></span>
           <span><strong>Peak Day:</strong> <span style="font-weight:800;">${peak ? `${esc(peak.label)} (${fmtInr(peak.revenue)})` : "-"}</span></span>
         `;
       }
       if (!series.length) {
-        box.innerHTML = `<div class="muted" style="padding:40px 0;text-align:center;">No 14-day chart data yet.</div>`;
+        box.innerHTML = `<div class="muted" style="padding:40px 0;text-align:center;">No chart data yet.</div>`;
         return;
       }
-      const w = 680, h = 230, padL = 44, padR = 26, padT = 18, padB = 34;
+      const w = 680, h = 236, padL = 44, padR = 26, padT = 18, padB = 34;
       const plotW = w - padL - padR;
       const plotH = h - padT - padB;
       const maxRev = Math.max(500, ...series.map((d) => d.revenue || 0));
       const maxVis = Math.max(10, ...series.map((d) => d.visitors || 0));
       const step = plotW / series.length;
-      const barW = Math.max(10, Math.min(26, step * 0.48));
+      const barW = Math.max(3, Math.min(26, step * 0.56));
+      const labelEvery = series.length <= 10 ? 1 : series.length <= 20 ? 2 : series.length <= 40 ? 5 : 14;
 
       const gridLines = [0, 0.25, 0.5, 0.75, 1].map((r) => {
         const y = padT + plotH * (1 - r);
@@ -2076,16 +2203,19 @@
         const bh = Math.max(2, ((d.revenue || 0) / maxRev) * plotH);
         const bx = cx - barW / 2;
         const by = padT + plotH - bh;
-        const tip = `<strong>${esc(d.label)}</strong><br/>Pay-in: ${fmtInr(d.revenue)}<br/>Paid Orders: ${d.paidOrders} / ${d.attempts}<br/>Visitors: ${d.visitors}`;
+        const tip = `<strong>${esc(d.label)}</strong><br/>Real Pay-in: <strong>${fmtInr(d.revenue)}</strong><br/>Paid: ${d.paidOrders} • Failed: ${d.failedOrders || 0} • Pending: ${d.pendingOrders || 0}<br/>Visitors: ${d.visitors}`;
+        const showLbl = i % labelEvery === 0 || i === series.length - 1;
         return `
-          <rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="4" fill="#10b981" opacity="0.86"></rect>
-          <text x="${cx.toFixed(1)}" y="${h - 12}" text-anchor="middle" font-size="9.5" fill="#64748b">${i % 2 === 0 || i === series.length - 1 ? esc(d.label) : ""}</text>
+          <rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="${barW >= 8 ? 4 : 2}" fill="#10b981" opacity="0.88"></rect>
+          ${showLbl ? `<text x="${cx.toFixed(1)}" y="${h - 12}" text-anchor="middle" font-size="9.5" fill="#64748b">${esc(d.label)}</text>` : ""}
           <rect x="${(padL + step * i).toFixed(1)}" y="${padT}" width="${step.toFixed(1)}" height="${plotH}" fill="transparent" style="cursor:pointer;"
             onmousemove='showTooltip(event, ${JSON.stringify(tip)})' onmouseleave="hideTooltip()"></rect>
         `;
       }).join("");
 
-      const dots = visPts.map((p) => `<circle cx="${p.cx.toFixed(1)}" cy="${p.cy.toFixed(1)}" r="3.5" fill="#d97706" stroke="#fff" stroke-width="1.5" style="pointer-events:none;"></circle>`).join("");
+      const dots = series.length <= 35
+        ? visPts.map((p) => `<circle cx="${p.cx.toFixed(1)}" cy="${p.cy.toFixed(1)}" r="${series.length <= 16 ? 3.5 : 2.5}" fill="#d97706" stroke="#fff" stroke-width="1.4" style="pointer-events:none;"></circle>`).join("")
+        : "";
 
       box.innerHTML = `
         <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;overflow:visible;">
@@ -2097,7 +2227,7 @@
           </defs>
           ${gridLines}
           <path d="${areaPath}" fill="url(#visGrad)"></path>
-          <path d="${linePath}" fill="none" stroke="#d97706" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path>
+          <path d="${linePath}" fill="none" stroke="#d97706" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
           ${bars}
           ${dots}
         </svg>
@@ -2140,7 +2270,8 @@
     function renderVisitors14Chart() {
       const box = document.getElementById("chartVisitors14Box");
       if (!box) return;
-      const series = state.analytics?.dailySeries || [];
+      const full = state.analytics?.dailySeries || [];
+      const series = full.slice(-14);
       if (!series.length) return;
       const w = 540, h = 210, padL = 36, padR = 14, padT = 16, padB = 30;
       const plotW = w - padL - padR;
@@ -2170,23 +2301,25 @@
     function renderDashboardTab() {
       const s = state.stats || {};
       const v = state.visitors || {};
+      const lifetimePaid = s.lifetimePaidEarnings ?? s.totalRevenue ?? 0;
+      const netPaid = s.netLifetimeEarnings ?? Math.max(0, lifetimePaid - (s.earnedAffiliateCommission || 0));
       const hasPayoutAlert = Number(s.pendingPayoutCount || 0) > 0;
       const kpis = [
         {
           cls: "highlight clickable",
           onclick: "switchTab('payments')",
+          label: "Lifetime Earning (Real Paid)",
+          val: fmtInr(lifetimePaid),
+          footLeft: `Net after Aff: ${fmtInr(netPaid)} • Order Val: ${fmtInr(s.totalRevenue)}`,
+          badge: `<span class="badge b-green">${s.paidOrders ?? 0} Paid</span>`,
+        },
+        {
+          cls: "clickable",
+          onclick: "switchTab('payments')",
           label: "Today's Pay-in (UPI)",
           val: fmtInr(s.todayPayinAmount),
           footLeft: `Paid Orders: ${s.todayPayinCount ?? 0} / ${s.todayAttemptsCount ?? 0}`,
           badge: `<span class="badge b-green">${s.todaySuccessRate ?? 0}% success</span>`,
-        },
-        {
-          cls: "users-accent clickable",
-          onclick: "switchTab('users')",
-          label: "Logged-in / Registered Users",
-          val: `${Number(s.totalUsers ?? state.users.length ?? 0).toLocaleString("en-IN")} Users`,
-          footLeft: `Today: ${s.activeUsersToday ?? 0} • 24h: ${s.activeUsers24h ?? 0} • 🛒 ${s.usersWithCart ?? 0}`,
-          badge: `<span class="badge b-blue">${s.usersWithAddress ?? 0} Saved Addr</span>`,
         },
         {
           cls: "live-accent clickable",
@@ -2197,32 +2330,32 @@
           badge: `<span class="badge b-yellow">All: ${v.totalUniqueVisitors ?? 0}</span>`,
         },
         {
-          cls: "clickable",
-          onclick: "switchTab('orders')",
-          label: "Total Order Value / Net",
-          val: fmtInr(s.totalRevenue),
-          footLeft: `Avg: ${fmtInr(s.avgOrderValue)} • Aff Cut: ${fmtInr(s.earnedAffiliateCommission)}`,
-          badge: `<span class="badge b-blue">${s.paidOrders ?? 0} Paid</span>`,
+          cls: "users-accent clickable",
+          onclick: "switchTab('users')",
+          label: "Logged-in / Registered Users",
+          val: `${Number(s.totalUsers ?? state.users.length ?? 0).toLocaleString("en-IN")} Users`,
+          footLeft: `Today: ${s.activeUsersToday ?? 0} • 24h: ${s.activeUsers24h ?? 0} • 🛒 ${s.usersWithCart ?? 0}`,
+          badge: `<span class="badge b-blue">${s.usersWithAddress ?? 0} Saved Addr</span>`,
         },
         {
-          cls: "",
-          onclick: "",
+          cls: "clickable",
+          onclick: "switchTab('payments')",
           label: "Yesterday's Pay-in",
           val: fmtInr(s.yesterdayPayinAmount),
-          footLeft: `Paid Orders: ${s.yesterdayPayinCount ?? 0}`,
+          footLeft: `Paid Orders: ${s.yesterdayPayinCount ?? 0} • Avg: ${fmtInr(s.avgPaidAmount ?? s.avgOrderValue)}`,
           badge: `<span class="badge b-gray">Previous Day</span>`,
         },
         {
           cls: `${hasPayoutAlert ? "warn-accent" : ""} clickable`,
           onclick: hasPayoutAlert ? "switchTab('affiliates')" : "switchTab('payments')",
-          label: hasPayoutAlert ? "Pending Pay-in & Payouts" : "Pending / Abandoned Pay-in",
-          val: hasPayoutAlert ? `${s.pendingPaymentsCount ?? 0} / ${s.pendingPayoutCount} Payout` : `${s.pendingPaymentsCount ?? 0}`,
+          label: hasPayoutAlert ? "Pending Pay-in & Payouts" : "Pending / Failed Attempts",
+          val: hasPayoutAlert ? `${s.pendingPaymentsCount ?? 0} / ${s.pendingPayoutCount} Payout` : `${s.pendingPaymentsCount ?? 0} Pending`,
           footLeft: hasPayoutAlert
-            ? `Payout Req: ${fmtInr(s.pendingPayoutAmount)} • Checkout: ${fmtInr(s.pendingPaymentsAmount)}`
-            : `Amount: ${fmtInr(s.pendingPaymentsAmount)}`,
+            ? `Payout Req: ${fmtInr(s.pendingPayoutAmount)} • Failed: ${s.failedPaymentsCount ?? 0}`
+            : `Pending: ${fmtInr(s.pendingPaymentsAmount)} • Failed: ${s.failedPaymentsCount ?? 0}`,
           badge: hasPayoutAlert
             ? `<span class="badge b-red">Action Needed</span>`
-            : `<span class="badge b-yellow">Checkout Started</span>`,
+            : `<span class="badge b-yellow">${s.overallSuccessRate ?? 0}% Paid Rate</span>`,
         },
       ];
 
@@ -2300,25 +2433,30 @@
     function renderLiveEventsFeed() {
       const box = document.getElementById("liveEventsFeed");
       if (!box) return;
-      const events = state.analytics?.liveEvents || [];
+      const rawEvents = state.analytics?.liveEvents || [];
+      const ff = state.feedFilter || "ALL";
+      const events = rawEvents.filter((ev) => {
+        if (ff === "ALL") return true;
+        if (ff === "PAID") return ev.kind === "PAYMENT_PAID" || ev.status === "SUCCESS";
+        if (ff === "FAILED") return ev.kind === "PAYMENT_FAILED" || ev.status === "FAILED";
+        if (ff === "PROCESSING") return ev.kind === "PAYMENT_INIT" || ev.status === "PROCESSING";
+        return true;
+      });
       if (!events.length) {
-        box.innerHTML = `<div class="muted" style="padding:26px 0;text-align:center;">Server SSE listening — naya visitor, login, checkout ya LPAY payment aate hi yahan turant live dikhega (0 Firebase calls).</div>`;
+        box.innerHTML = `<div class="muted" style="padding:26px 0;text-align:center;">Server SSE listening — naya visitor, login, checkout ya LPAY payment aate hi yahan turant live dikhega.</div>`;
         return;
       }
-      box.innerHTML = events.slice(0, 20).map((ev) => {
-        const col =
-          ev.kind === "PAYMENT_PAID" ? "#10b981"
-          : ev.kind === "USER_LOGIN" ? "#2563eb"
-          : ev.kind === "PAYMENT_INIT" ? "#f59e0b"
-          : ev.kind === "VISITOR" ? "#eab308"
-          : ev.kind === "AFFILIATE" ? "#2563eb"
-          : "#64748b";
+      box.innerHTML = events.slice(0, 25).map((ev) => {
+        const isPaid = ev.kind === "PAYMENT_PAID" || ev.status === "SUCCESS";
+        const isFailed = ev.kind === "PAYMENT_FAILED" || ev.status === "FAILED";
+        const col = isPaid ? "#10b981" : isFailed ? "#ef4444" : ev.kind === "PAYMENT_INIT" ? "#f59e0b" : ev.kind === "USER_LOGIN" ? "#2563eb" : "#eab308";
+        const badgeCls = isPaid ? "b-green" : isFailed ? "b-red" : "b-amber";
         return `
           <div class="feed-item">
             <div style="display:flex;gap:9px;align-items:flex-start;">
               <span class="feed-dot" style="background:${col};"></span>
               <div>
-                <div style="font-weight:800;color:#0f172a;">${esc(ev.title)} ${ev.amount ? `<span class="badge b-green">${fmtInr(ev.amount)}</span>` : ""}</div>
+                <div style="font-weight:800;color:#0f172a;">${esc(ev.title)} ${ev.amount ? `<span class="badge ${badgeCls}">${fmtInr(ev.amount)}</span>` : ""}</div>
                 <div class="muted" style="font-size:11.5px;">${esc(ev.detail)}</div>
               </div>
             </div>
@@ -2394,19 +2532,8 @@
         ? `<span class="badge b-gray" style="font-size:10px;padding:1px 6px;">${esc(tx.siteTag)}</span>`
         : "";
       let actCell = "";
-      if (allowActions && tx.status === "CREATED") {
-        actCell = `
-          <div class="row" style="gap:5px;">
-            <button class="btn btn-green btn-sm" onclick="approvePaymentAdmin('${jsStr(tx.id)}', '${jsStr(tx.orderNumber)}')">Approve</button>
-            <button class="btn btn-red btn-sm" onclick="rejectPaymentAdmin('${jsStr(tx.id)}', '${jsStr(tx.orderNumber)}')">Reject</button>
-          </div>
-        `;
-      } else if (allowActions && tx.status === "FAILED") {
-        actCell = `
-          <div class="row" style="gap:5px;">
-            <button class="btn btn-outline btn-sm" onclick="approvePaymentAdmin('${jsStr(tx.id)}', '${jsStr(tx.orderNumber)}')">Approve</button>
-          </div>
-        `;
+      if (allowActions && tx.status === "CREATED" && !tx.demoMode) {
+        actCell = `<button class="btn btn-outline btn-sm" onclick="reverifyPayment('${jsStr(tx.id)}', this)">Check LPAY</button>`;
       } else if (tx.upiUtr) {
         actCell = `<span class="mono muted" style="font-size:11px;">UTR: ${esc(tx.upiUtr)}</span>`;
       } else {
@@ -2548,10 +2675,11 @@
       const s = state.stats || {};
       const kpisBox = document.getElementById("paymentsKpis");
       if (kpisBox) {
+        const lifetimePaid = s.lifetimePaidEarnings ?? s.totalRevenue ?? 0;
         kpisBox.innerHTML = [
+          ["Lifetime Real Paid", fmtInr(lifetimePaid), `${s.paidOrders ?? 0} Paid Orders • Avg ${fmtInr(s.avgPaidAmount ?? s.avgOrderValue)}`],
           ["Today's Pay-in", fmtInr(s.todayPayinAmount), `${s.todayPayinCount ?? 0} Paid (${s.todaySuccessRate ?? 0}%)`],
           ["Yesterday's Pay-in", fmtInr(s.yesterdayPayinAmount), `${s.yesterdayPayinCount ?? 0} Paid`],
-          ["Total Order Value", fmtInr(s.totalRevenue), `${s.paidOrders ?? 0} Total Paid`],
           ["Pending Attempts", s.pendingPaymentsCount ?? 0, `Value: ${fmtInr(s.pendingPaymentsAmount)}`],
         ].map(([k, val, sub]) => `
           <div class="kpi-card">

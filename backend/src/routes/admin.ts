@@ -39,6 +39,7 @@ import {
 } from "../services/telegram";
 import { getVisitorSummary } from "../services/visitorAnalytics";
 import {
+  AdminLiveEvent,
   emitAdminEvent,
   getConnectedAdminCount,
   getRecentAdminEvents,
@@ -57,7 +58,7 @@ import {
   processBulkFlipkartUrlList,
   publishStagedBulkProducts,
 } from "../services/flipkartBulkImporter";
-import { finalizePaidOrder } from "./orders";
+import { finalizePaidOrder, reconcilePendingGatewayOrders } from "./orders";
 
 const router = Router();
 
@@ -109,7 +110,7 @@ router.get("/overview", async (req: Request, res: Response) => {
       invalidateUsersCache();
     }
     await processAutoOrderProgressions().catch(() => {});
-    const [categories, rawProducts, rawOrders, users, reviews, autoDelivery, visitors, rawAffiliates] =
+    const [categories, rawProducts, initialOrders, users, reviews, autoDelivery, visitors, rawAffiliates] =
       await Promise.all([
         listCategories(),
         listAllProducts(),
@@ -120,6 +121,15 @@ router.get("/overview", async (req: Request, res: Response) => {
         getVisitorSummary(),
         listAllAffiliates().catch(() => []),
       ]);
+
+    const reconciled = await reconcilePendingGatewayOrders(initialOrders, {
+      maxAgeMs: 72 * 60 * 60_000,
+      limit: 30,
+    }).catch(() => 0);
+    if (reconciled > 0) {
+      await processAutoOrderProgressions({ force: true }).catch(() => {});
+    }
+    const rawOrders = reconciled > 0 ? await listOrders() : initialOrders;
 
     const storeMeta = getStoreMeta();
 
@@ -135,6 +145,9 @@ router.get("/overview", async (req: Request, res: Response) => {
     const totalRevenue = orders
       .filter((o) => o.deliveryStatus !== "CANCELLED")
       .reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+    const lifetimePaidEarnings = orders
+      .filter((o) => o.deliveryStatus !== "CANCELLED")
+      .reduce((sum, o) => sum + (o.payableNow || o.totalAmount || 0), 0);
 
     const affiliates = rawAffiliates.map((aff) => ({
       ...aff,
@@ -166,6 +179,7 @@ router.get("/overview", async (req: Request, res: Response) => {
       (o) => toIstDateKey(o.createdAt) === todayKey
     );
     const pendingPayments = rawOrders.filter((o) => o.status === "CREATED");
+    const failedPayments = rawOrders.filter((o) => o.status === "FAILED");
 
     const todayPayinAmount = todayPaidOrders.reduce(
       (s, o) => s + (o.payableNow || o.totalAmount || 0),
@@ -218,6 +232,10 @@ router.get("/overview", async (req: Request, res: Response) => {
       paidOrdersOnly.length > 0
         ? Math.round(totalRevenue / paidOrdersOnly.length)
         : 0;
+    const avgPaidAmount =
+      paidOrdersOnly.length > 0
+        ? Math.round(lifetimePaidEarnings / paidOrdersOnly.length)
+        : 0;
 
     const dailySeries: Array<{
       date: string;
@@ -225,9 +243,11 @@ router.get("/overview", async (req: Request, res: Response) => {
       revenue: number;
       paidOrders: number;
       attempts: number;
+      failedOrders: number;
+      pendingOrders: number;
       visitors: number;
     }> = [];
-    for (let i = 13; i >= 0; i--) {
+    for (let i = 89; i >= 0; i--) {
       const dayMs = nowMs - i * 24 * 60 * 60_000;
       const dKey = toIstDateKey(dayMs);
       const dt = new Date(dayMs + 330 * 60_000);
@@ -249,6 +269,8 @@ router.get("/overview", async (req: Request, res: Response) => {
         ),
         paidOrders: dayPaid.length,
         attempts: dayAtt.length,
+        failedOrders: dayAtt.filter((o) => o.status === "FAILED").length,
+        pendingOrders: dayAtt.filter((o) => o.status === "CREATED").length,
         visitors: visitors.dailyCounts?.[dKey] ?? 0,
       });
     }
@@ -387,6 +409,50 @@ router.get("/overview", async (req: Request, res: Response) => {
       paidAt: o.paidAt,
     }));
 
+    const ramEvents = getRecentAdminEvents();
+    const seenKeys = new Set(
+      ramEvents
+        .filter((e) => e.orderNumber)
+        .map((e) => `${e.orderNumber}:${e.status || e.kind}`)
+    );
+    const seededPaymentEvents: AdminLiveEvent[] = rawOrders.slice(0, 35).map((o) => {
+      const isPaid = o.status === "PAID";
+      const isFailed = o.status === "FAILED";
+      const status: "SUCCESS" | "PROCESSING" | "FAILED" = isPaid
+        ? "SUCCESS"
+        : isFailed
+        ? "FAILED"
+        : "PROCESSING";
+      const kind = isPaid ? "PAYMENT_PAID" : isFailed ? "PAYMENT_FAILED" : "PAYMENT_INIT";
+      const modeText = o.paymentMode === "COD_PARTIAL" ? "COD ₹108" : "Online";
+      const title = isPaid
+        ? `Payment Success (${modeText})`
+        : isFailed
+        ? `Payment Failed (${modeText})`
+        : `Payment Processing (${modeText})`;
+      const ts = (isPaid && o.paidAt ? o.paidAt : o.createdAt) || new Date().toISOString();
+      return {
+        id: `ord_ev_${o.id}`,
+        kind,
+        status,
+        title,
+        detail: `${o.address?.fullName || "Customer"} (${o.address?.city || "India"})${o.upiUtr ? ` • UTR: ${o.upiUtr}` : ""}`,
+        amount: o.payableNow || o.totalAmount || 0,
+        orderNumber: o.orderNumber,
+        timestamp: ts,
+      };
+    });
+    const mergedLiveEvents: AdminLiveEvent[] = [
+      ...ramEvents,
+      ...seededPaymentEvents.filter(
+        (e) =>
+          !seenKeys.has(`${e.orderNumber}:${e.status || e.kind}`) &&
+          !seenKeys.has(`${e.orderNumber}:${e.kind}`)
+      ),
+    ]
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+      .slice(0, 50);
+
     res.json({
       stats: {
         siteTag: storeMeta.siteTag,
@@ -402,7 +468,10 @@ router.get("/overview", async (req: Request, res: Response) => {
           (o) => o.refundStatus === "REQUESTED" || o.refundStatus === "PROCESSING"
         ).length,
         totalRevenue,
-        netRevenue: Math.max(0, totalRevenue - earnedAffiliateCommission),
+        lifetimePaidEarnings,
+        netRevenue: Math.max(0, lifetimePaidEarnings - earnedAffiliateCommission),
+        netLifetimeEarnings: Math.max(0, lifetimePaidEarnings - earnedAffiliateCommission),
+        avgPaidAmount,
         earnedAffiliateCommission,
         todayPayinAmount,
         todayPayinCount: todayPaidOrders.length,
@@ -413,6 +482,11 @@ router.get("/overview", async (req: Request, res: Response) => {
         yesterdayPayinCount: yesterdayPaidOrders.length,
         pendingPaymentsCount: pendingPayments.length,
         pendingPaymentsAmount: pendingPayments.reduce(
+          (s, o) => s + (o.payableNow || 0),
+          0
+        ),
+        failedPaymentsCount: failedPayments.length,
+        failedPaymentsAmount: failedPayments.reduce(
           (s, o) => s + (o.payableNow || 0),
           0
         ),
@@ -437,7 +511,7 @@ router.get("/overview", async (req: Request, res: Response) => {
         categoryAnalytics,
         topProducts,
         recentPayments,
-        liveEvents: getRecentAdminEvents(),
+        liveEvents: mergedLiveEvents,
         serverCache: {
           mode: "RAM-First (6h Cache) + Server SSE",
           connectedAdmins: getConnectedAdminCount(),
@@ -841,9 +915,15 @@ router.post("/orders/:id/reverify", async (req: Request, res: Response) => {
       res.status(404).json({ error: "Order not found." });
       return;
     }
+    const count = await reconcilePendingGatewayOrders([order], {
+      maxAgeMs: 365 * 24 * 60 * 60_000,
+      limit: 1,
+      markFailed: true,
+    });
+    const latest = (await getOrderById(order.id)) ?? order;
     res.json({
-      verified: order.status === "PAID",
-      order,
+      verified: latest.status === "PAID" || count > 0,
+      order: latest,
     });
   } catch (error) {
     console.error("[Admin POST /orders/:id/reverify]", error);

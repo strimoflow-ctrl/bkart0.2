@@ -209,18 +209,25 @@ router.get(
       const mineRaw = initialAll.filter(
         (o) =>
           o.userId === req.user!.uid ||
-          (myEmail && o.userEmail?.toLowerCase() === myEmail)
+          (myEmail &&
+            (o.userEmail?.toLowerCase() === myEmail ||
+              o.address?.email?.toLowerCase() === myEmail))
       );
       const reconciled = await reconcilePendingGatewayOrders(mineRaw, {
-        maxAgeMs: 2 * 60 * 60_000,
-        limit: 5,
+        maxAgeMs: 48 * 60 * 60_000,
+        limit: 10,
       }).catch(() => 0);
+      if (reconciled > 0) {
+        await processAutoOrderProgressions({ force: true }).catch(() => {});
+      }
       const latestAll = reconciled > 0 ? await listOrders() : initialAll;
       const myOrders = latestAll.filter(
         (o) =>
           o.status === "PAID" &&
           (o.userId === req.user!.uid ||
-            (myEmail && o.userEmail?.toLowerCase() === myEmail))
+            (myEmail &&
+              (o.userEmail?.toLowerCase() === myEmail ||
+                o.address?.email?.toLowerCase() === myEmail)))
       );
       res.json({ orders: myOrders });
     } catch (error) {

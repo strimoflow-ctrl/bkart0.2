@@ -16,7 +16,7 @@ import adminRouter from "./routes/admin";
 import affiliatesRouter from "./routes/affiliates";
 import analyticsRouter from "./routes/analytics";
 import categoriesRouter from "./routes/categories";
-import ordersRouter from "./routes/orders";
+import ordersRouter, { reconcilePendingGatewayOrders } from "./routes/orders";
 import productsRouter from "./routes/products";
 import usersRouter from "./routes/users";
 import {
@@ -125,7 +125,15 @@ async function warmBackendState() {
     await seedFirebaseIfEmpty();
     await expireEndedWeeklySales();
     // Warm in-memory catalog & orders cache on startup for instant first-request speed
-    await Promise.all([listCategories(), listAllProducts(), listOrders()]).catch(() => {});
+    const [, , startupOrders] = await Promise.all([
+      listCategories(),
+      listAllProducts(),
+      listOrders(),
+    ]).catch(() => [[], [], [] as Awaited<ReturnType<typeof listOrders>>]);
+    await reconcilePendingGatewayOrders(startupOrders, {
+      maxAgeMs: 72 * 60 * 60_000,
+      limit: 30,
+    }).catch(() => 0);
     await processAutoOrderProgressions({ force: true }).catch(() => {});
   } catch (err) {
     console.error("[Startup Warmup] Non-fatal warmup error:", err);
@@ -147,9 +155,14 @@ async function bootstrap() {
     }
   });
 
-  // Automated Order Progression (zero Firebase reads when no order milestone is due)
+  // Automated LPAY Reconciliation (45m window) + Order Progression every 2 minutes
   cron.schedule("*/2 * * * *", async () => {
     try {
+      const orders = await listOrders();
+      await reconcilePendingGatewayOrders(orders, {
+        maxAgeMs: 45 * 60_000,
+        limit: 10,
+      }).catch(() => 0);
       await processAutoOrderProgressions({ force: false });
     } catch (err) {
       console.error("[Cron] Failed to run auto order progression:", err);

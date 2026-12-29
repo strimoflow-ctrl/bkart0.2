@@ -31,7 +31,11 @@ import {
 import { computeProductSaleState } from "../services/saleAutomation";
 import { emitAdminEvent } from "../services/adminLiveHub";
 import { buildRandomAutoSchedule, invalidateAutoDueHint } from "../services/orderAutomation";
-import { createLpayPayinOrder, shouldUseLpay } from "../services/lpay";
+import {
+  createLpayPayinOrder,
+  queryLpayOrderStatus,
+  shouldUseLpay,
+} from "../services/lpay";
 import {
   CustomerAddress,
   DeliveryStatus,
@@ -110,11 +114,82 @@ export async function finalizePaidOrder(
 }
 
 export async function reconcilePendingGatewayOrders(
-  _orders: Order[],
-  _options?: { maxAgeMs?: number; limit?: number }
+  orders: Order[],
+  options?: { maxAgeMs?: number; limit?: number; markFailed?: boolean }
 ): Promise<number> {
-  // LPAY confirms instantaneously via /api/orders/lpay-webhook IPN
-  return 0;
+  if (!shouldUseLpay()) return 0;
+
+  const maxAgeMs = options?.maxAgeMs ?? 48 * 60 * 60_000;
+  const limit = options?.limit ?? 25;
+  const now = Date.now();
+
+  const candidates = orders
+    .filter((o) => {
+      if (o.status !== "CREATED" || o.demoMode) return false;
+      if (o.paymentProvider !== "lpay" || !o.razorpayOrderId) return false;
+      const createdMs = new Date(o.createdAt).getTime();
+      return Number.isFinite(createdMs) && now - createdMs <= maxAgeMs;
+    })
+    .sort(
+      (a, b) =>
+        (new Date(b.createdAt).getTime() || 0) -
+        (new Date(a.createdAt).getTime() || 0)
+    )
+    .slice(0, limit);
+
+  if (candidates.length === 0) return 0;
+
+  let confirmedCount = 0;
+  const storeMeta = getStoreMeta();
+  const CONCURRENCY = 6;
+
+  for (let i = 0; i < candidates.length; i += CONCURRENCY) {
+    const batch = candidates.slice(i, i + CONCURRENCY);
+    await Promise.all(
+      batch.map(async (order) => {
+        if (order.status === "PAID") return;
+        try {
+          const gw = await queryLpayOrderStatus(order.razorpayOrderId, {
+            cashierUrl: order.cashierUrl,
+          });
+          if (gw.isPaid) {
+            if (
+              gw.amount > 0 &&
+              Math.abs(gw.amount - order.payableNow) > 0.5
+            ) {
+              return;
+            }
+            if (gw.utr) {
+              const dup = await findPaidOrderByUtr(gw.utr, order.id);
+              if (dup) return;
+            }
+            await finalizePaidOrder(order, {
+              paymentId: gw.utr
+                ? `lpay_utr_${gw.utr}`
+                : order.razorpayOrderId || `lpay_${order.orderNumber}`,
+              signature: "lpay_reconciled",
+              upiUtr: gw.utr,
+              note: gw.utr
+                ? `LPAY Auto-Verified (UTR: ${gw.utr}) • ${order.siteTag || storeMeta.siteTag}`
+                : `LPAY Auto-Verified • ${order.siteTag || storeMeta.siteTag}`,
+            });
+            confirmedCount += 1;
+          } else if (options?.markFailed && gw.isFailed) {
+            const failedOrder: Order = {
+              ...order,
+              status: "FAILED",
+              cancelReason: `LPAY status: ${gw.status}`,
+            };
+            await saveOrder(failedOrder);
+          }
+        } catch {
+          // Ignore transient LPAY poll failures
+        }
+      })
+    );
+  }
+
+  return confirmedCount;
 }
 
 async function handleCreateOrder(
@@ -438,6 +513,55 @@ router.post(
     }
 
     if (order.paymentProvider === "lpay" && !order.demoMode) {
+      try {
+        const gw = await queryLpayOrderStatus(order.razorpayOrderId, {
+          cashierUrl: order.cashierUrl,
+          bypassCache: true,
+        });
+        if (gw.isPaid) {
+          if (gw.amount > 0 && Math.abs(gw.amount - order.payableNow) > 0.5) {
+            res.status(400).json({ error: "Payment amount mismatch." });
+            return;
+          }
+          if (gw.utr) {
+            const dup = await findPaidOrderByUtr(gw.utr, order.id);
+            if (dup) {
+              res.status(409).json({ error: "Duplicate transaction reference." });
+              return;
+            }
+          }
+          const updated = await finalizePaidOrder(order, {
+            paymentId: gw.utr
+              ? `lpay_utr_${gw.utr}`
+              : order.razorpayOrderId || `lpay_${order.orderNumber}`,
+            signature: "lpay_verified",
+            upiUtr: gw.utr,
+            note: gw.utr
+              ? `LPAY UPI Confirmed (UTR: ${gw.utr}) — queued for packing`
+              : "LPAY payment confirmed — queued for packing",
+            actor: {
+              uid: req.user!.uid,
+              email: req.user!.email,
+              displayName: req.user!.displayName,
+            },
+          });
+          res.json({ verified: true, order: updated });
+          return;
+        }
+        if (gw.isFailed && order.status === "CREATED") {
+          const failedOrder: Order = {
+            ...order,
+            status: "FAILED",
+            cancelReason: `LPAY status: ${gw.status}`,
+          };
+          await saveOrder(failedOrder);
+          res.json({ verified: false, failed: true, status: "FAILED", order: failedOrder });
+          return;
+        }
+      } catch {
+        // Fallback cleanly to pending if gateway poll temporarily times out
+      }
+
       res.json({
         verified: false,
         pending: true,
